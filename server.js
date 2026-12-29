@@ -24,7 +24,7 @@ const isHttps = (req) => req.secure || (req.headers['x-forwarded-proto'] || '').
 const CSP = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'",
   "img-src 'self' data: blob: https://*.giphy.com https://cdn.discordapp.com",
-  "connect-src 'self' https://*.giphy.com WS_HOST", "media-src 'self' blob:",
+  "connect-src 'self' WS_HOST", "media-src 'self' blob:",
   "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join('; ');
 app.use((req, res, next) => {
@@ -206,6 +206,43 @@ app.get('/rtc-config', (req, res) => res.json({ iceServers: publicIce }));
 
 // Monitoramento / verificação pós-deploy
 app.get('/health', (req, res) => res.json({ status: 'ok', uptime: Math.round(process.uptime()) }));
+ 
+// Proxy GIPHY: a chave fica no ambiente do servidor, nunca no bundle público.
+const GIPHY_API_KEY = process.env.GIPHY_API_KEY || '';
+const giphyRequests = windowCounter(60, 10 * 60 * 1000);
+const safeGiphyImage = (value) => {
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' && /(^|\.)giphy\.com$/i.test(u.hostname) ? u.href : null;
+  } catch { return null; }
+};
+app.get('/api/giphy', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!GIPHY_API_KEY) return res.status(503).json({ error: 'GIFs indisponíveis: GIPHY_API_KEY não configurada' });
+  const kind = ['gifs', 'stickers'].includes(req.query.kind) ? req.query.kind : null;
+  if (!kind || (req.query.q !== undefined && typeof req.query.q !== 'string')) return res.status(400).json({ error: 'Parâmetros inválidos' });
+  const q = String(req.query.q || '').trim().slice(0, 80);
+  const { ip } = clientIp(req);
+  if (giphyRequests.blocked(ip)) return res.status(429).json({ error: 'Muitas buscas. Tente novamente mais tarde.' });
+  giphyRequests.hit(ip);
+  try {
+    const endpoint = new URL(`https://api.giphy.com/v1/${kind}/${q ? 'search' : 'trending'}`);
+    endpoint.search = new URLSearchParams({ api_key: GIPHY_API_KEY, limit: '24', rating: 'pg-13', ...(q ? { q } : {}) });
+    const upstream = await fetch(endpoint, { signal: AbortSignal.timeout(8000) });
+    if (!upstream.ok) return res.status(502).json({ error: 'Falha ao consultar o catálogo de GIFs' });
+    const payload = await upstream.json();
+    const data = (Array.isArray(payload.data) ? payload.data : []).slice(0, 24).flatMap((g) => {
+      const preview = safeGiphyImage(g.images?.fixed_height_small?.url);
+      const original = safeGiphyImage(g.images?.original?.url);
+      if (!preview || !original) return [];
+      return [{ title: String(g.title || 'GIF').slice(0, 120), images: { fixed_height_small: { url: preview }, original: { url: original } } }];
+    });
+    res.json({ data });
+  } catch (e) {
+    console.warn('GIPHY indisponível:', e.name || 'erro');
+    res.status(502).json({ error: 'Falha ao consultar o catálogo de GIFs' });
+  }
+});
 
 // ===== Login opcional com Discord (OAuth2, escopo "identify": só nome e foto) =====
 // Sem as variáveis no .env o recurso fica desligado e o site funciona igual.
@@ -502,9 +539,15 @@ const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const extraHosts = [process.env.PUBLIC_URL, ...(process.env.ALLOWED_ORIGINS || '').split(',')].map((u) => hostOf((u || '').trim())).filter(Boolean);
 let warnedOrigin = false;
 function originOk(req) {
-  const { origin, host, 'x-forwarded-host': fwd } = req.headers;
-  if (!origin) return true;
-  if ([host, fwd, ...extraHosts].includes(hostOf(origin))) return true;
+  const { origin, host } = req.headers;
+  if (!origin) return false;
+  let parsed;
+  try { parsed = new URL(origin); } catch { return false; }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return false;
+  const originHost = parsed.host.toLowerCase();
+  const allowed = [host, ...extraHosts].some((value) =>
+    typeof value === 'string' && value.toLowerCase() === originHost);
+  if (allowed) return true;
   if (!warnedOrigin) {
     warnedOrigin = true;
     console.warn(`  Conexão recusada: origem ${JSON.stringify(origin.slice(0, 100))} é diferente do site (${host}). Se for o seu endereço, coloque-o em PUBLIC_URL no .env`);

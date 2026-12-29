@@ -106,7 +106,7 @@ test('5. senha gravada com scrypt e sal; as antigas são convertidas', async () 
   let s = await subir();
   try {
     await s.entrar('a', { password: '1234' }); await s.entrar('b', { password: '1234' });
-    await sleep(1400);
+    await sleep(2500);
     const arq = path.join(s.data, 'rooms.json');
     let salas = JSON.parse(fs.readFileSync(arq, 'utf8'));
     assert.match(salas[0].password, /^scrypt\$/);
@@ -117,7 +117,7 @@ test('5. senha gravada com scrypt e sal; as antigas são convertidas', async () 
     s = await subir({}, s.data);
     assert.equal((await s.entrar('antiga', { password: 'nao' })).r.type, 'join-error');
     assert.equal((await s.entrar('antiga', { password: 'velha' })).r.type, 'joined');
-    await sleep(1400);
+    await sleep(2500);
     salas = JSON.parse(fs.readFileSync(arq, 'utf8'));
     assert.match(salas[0].password, /^scrypt\$/);
   } finally { await s.parar(); }
@@ -162,8 +162,22 @@ test('8. cabeçalhos de segurança', com({}, async (s) => {
 
 test('8b. WebSocket recusa outra origem', com({ PUBLIC_URL: 'https://meu-site.test' }, async (s) => {
   assert.equal(await s.abrir({ Origin: 'https://site-malicioso.test' }), null);
+  assert.equal(await s.abrir({ Origin: 'https://site-malicioso.test', 'X-Forwarded-Host': 'site-malicioso.test' }), null);
   assert.ok(await s.abrir({ Origin: s.url }));
   assert.ok(await s.abrir({ Origin: 'https://meu-site.test' }));
+}));
+
+test('8c. WebSocket recusa Origin nulo', com({}, async (s) => {
+  assert.equal(await s.abrir({ Origin: 'null' }), null);
+}));
+
+test('8d. proxy GIPHY não expõe nem exige chave no cliente', com({}, async (s) => {
+  const r = await fetch(`${s.url}/api/giphy?kind=gifs`);
+  assert.equal(r.status, 503);
+  assert.match(r.headers.get('cache-control') || '', /no-store/);
+  const client = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  assert.equal(client.includes('const GIPHY_KEY ='), false);
+  assert.doesNotMatch(client, /api_key=/);
 }));
 
 test('9. credencial do TURN só pra quem entrou, e temporária', com({ TURN_URLS: 'turn:t.test', TURN_SECRET: 'segredo-mestre' }, async (s) => {

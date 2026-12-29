@@ -1,4 +1,23 @@
 node_modules
+
+# Never ship local secrets or private keys
+.env*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+*.jks
+*.keystore
+secrets
+backup-*
+*.log
+*.zip
+*.bak
+*.tmp
+*.corrompido
 rooms.json
 rooms.json.bak
 rooms.json.tmp

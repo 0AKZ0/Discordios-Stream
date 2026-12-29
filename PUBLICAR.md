@@ -49,6 +49,7 @@ Dentro da aplicação, abra **Variáveis de ambiente** e adicione:
 | `TURN_CREDENTIAL` | a senha que o provedor mostrar | Junto com o de cima |
 | `DISCORD_CLIENT_ID` | passo 5 | Só para o login com Discord |
 | `DISCORD_CLIENT_SECRET` | passo 5 | Só para o login com Discord |
+| `GIPHY_API_KEY` | chave da aplicação GIPHY | Opcional; habilita GIFs e figurinhas |
 
 Clique em **Salvar** e depois em **Rebuild**. Só salvar não basta: o site continua com os valores
 antigos até o rebuild.
