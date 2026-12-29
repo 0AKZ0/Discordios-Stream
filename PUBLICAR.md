@@ -1,135 +1,113 @@
-# Publicar na Discloud, para poucos amigos
+# Publicar na Discloud
 
-Conferido na documentação da Discloud em 29/12/2026. Quem publica é você: nada daqui envia algo sozinho.
+Este guia descreve como publicar ou atualizar o Discordios Stream. Nenhum passo envia arquivos ou altera sua aplicação sem sua ação.
 
 ## Antes de começar
 
-- **Plano Platinum ou superior.** A Discloud exige isso para qualquer site. Veja o preço em
-  <https://discloud.com/plans>.
-- **O arquivo `discordios-deploy.zip`**, que está na pasta do projeto. É ele que você envia.
-- **Nunca mande para ninguém** senhas, o Client Secret do Discord ou a credencial do TURN. Eles
-  vão só no painel da Discloud.
+- Verifique no painel da Discloud se seu plano permite hospedar aplicações web.
+- Tenha o arquivo `discordios-deploy.zip` gerado a partir da versão atual do projeto.
+- Não inclua `.env`, credenciais, chaves privadas, certificados ou backups no ZIP.
+- Mantenha os segredos somente nas variáveis de ambiente da aplicação.
 
-Já tem uma versão do Discordios na Discloud? Não crie outra: confira o endereço em **Domínios**,
-faça os passos 3 a 5 se faltar algo e siga "Atualizar depois".
+Se já existe uma aplicação do Discordios na Discloud, atualize-a. Não crie outra aplicação para substituir a atual.
 
-## 1. Reservar o endereço
+## 1. Configurar o domínio
 
-1. Entre em <https://discloud.com/dashboard> e abra **Domínios**.
-2. Clique em **+ Criar subdomínio** e digite `discordios`.
-3. Anote o endereço completo que aparecer. A Discloud escolhe o final (`.discloud.app`,
-   `.discloud.dev` ou outro). Neste guia ele é o `SEU-ENDERECO`.
+1. Acesse <https://discloud.com/dashboard> e abra **Domínios**.
+2. Crie ou selecione o subdomínio da aplicação.
+3. Anote a URL completa. Ela será usada como `PUBLIC_URL`.
 
-**Se o nome já estiver ocupado,** escolha outro, abra o `discloud.config` do projeto, troque a linha
-`ID=discordios` pelo nome novo (só o nome, sem o final) e monte o pacote de novo. No PowerShell,
-dentro da pasta do projeto:
+Se alterar o identificador da aplicação, atualize também a linha `ID` em `discloud.config` e gere o ZIP novamente.
 
-```powershell
-C:\Windows\System32\tar.exe -a -cf discordios-deploy.zip server.js package.json package-lock.json discloud.config .discloudignore .env.example public lib assets
-```
+## 2. Enviar a aplicação
 
-## 2. Enviar o site
+1. No painel, abra **Apps** e escolha a opção de upload.
+2. Envie `discordios-deploy.zip`.
+3. Aguarde a conclusão do envio.
+4. Abra `https://SEU-ENDERECO/health` e confirme que a resposta indica `"status":"ok"`.
 
-1. No painel, abra **Apps** e clique em **+ Upload**.
-2. Escolha **Upload ZIP** e selecione o `discordios-deploy.zip`.
-3. Espere terminar **sem atualizar a página**.
-4. Abra `https://SEU-ENDERECO/health`. Tem que aparecer `"status":"ok"`.
+Se a aplicação não iniciar, consulte os logs no painel da Discloud.
 
-Se não abrir, vá em **Logs** dentro da aplicação e veja a tabela "Se der problema".
+## 3. Configurar variáveis de ambiente
 
-## 3. Preencher as variáveis
+No painel da aplicação, abra **Variáveis de ambiente** e configure os valores necessários:
 
-Dentro da aplicação, abra **Variáveis de ambiente** e adicione:
-
-| Nome | Valor | Precisa? |
+| Variável | Valor | Obrigatória |
 |---|---|---|
-| `PUBLIC_URL` | `https://SEU-ENDERECO` (sem barra no fim) | Sim |
-| `TURN_URLS` | os endereços `turn:` do provedor, separados por vírgula | Recomendado (passo 4) |
-| `TURN_USERNAME` | o usuário que o provedor mostrar | Junto com o de cima |
-| `TURN_CREDENTIAL` | a senha que o provedor mostrar | Junto com o de cima |
-| `DISCORD_CLIENT_ID` | passo 5 | Só para o login com Discord |
-| `DISCORD_CLIENT_SECRET` | passo 5 | Só para o login com Discord |
-| `GIPHY_API_KEY` | chave da aplicação GIPHY | Opcional; habilita GIFs e figurinhas |
+| `PUBLIC_URL` | URL pública completa, sem barra no final | Sim |
+| `TURN_URLS` | Endereços TURN, separados por vírgula | Recomendado |
+| `TURN_USERNAME` | Usuário fornecido pelo serviço TURN | Se usar TURN |
+| `TURN_CREDENTIAL` | Credencial fornecida pelo serviço TURN | Se usar TURN |
+| `DISCORD_CLIENT_ID` | Client ID da aplicação Discord | Se usar login Discord |
+| `DISCORD_CLIENT_SECRET` | Client Secret da aplicação Discord | Se usar login Discord |
+| `GIPHY_API_KEY` | Chave da aplicação GIPHY | Opcional |
 
-Clique em **Salvar** e depois em **Rebuild**. Só salvar não basta: o site continua com os valores
-antigos até o rebuild.
+Salve as variáveis e execute **Rebuild** para aplicar as alterações. Não coloque valores secretos neste arquivo, no repositório, em issues ou em mensagens públicas.
 
-## 4. TURN: para quem está no 4G conseguir assistir
+## 4. Configurar TURN
 
-O vídeo vai direto de uma pessoa para a outra. Em algumas redes, principalmente 4G, isso não é
-possível e o vídeo precisa passar por um servidor TURN. Sem ele o site funciona, mas alguns amigos
-podem ficar com a tela preta, e o modo privado fica desligado.
+O WebRTC tenta conectar os navegadores diretamente. Algumas redes, especialmente redes móveis e corporativas, bloqueiam esse tipo de conexão. Um servidor TURN pode retransmitir o tráfego quando a conexão direta falhar.
 
-O site aceita provedores que dão **usuário e senha fixos**. O Metered é um candidato (ainda não
-testei com uma conta de verdade):
+1. Escolha um provedor TURN que ofereça URLs, usuário e credencial compatíveis com as variáveis acima.
+2. Cadastre os valores em `TURN_URLS`, `TURN_USERNAME` e `TURN_CREDENTIAL`.
+3. Confira os limites de tráfego, custos e regras de uso do provedor.
+4. Salve e execute **Rebuild**.
+5. Teste a conexão em redes diferentes e confirme que o relay está realmente sendo utilizado.
 
-1. Crie a conta em <https://www.metered.ca/tools/openrelay/>.
-2. No painel deles, crie uma credencial e copie endereços, usuário e senha para o passo 3.
-3. **Confira a franquia grátis no painel.** O site deles anuncia 20 GB por mês numa página e
-   500 MB em outra.
+Não presuma que o TURN está funcionando apenas porque as variáveis foram preenchidas. Sem relay ativo, o tráfego pode continuar P2P e o IP dos participantes pode ficar visível para os pares.
 
-Uma tela a 5 Mbps gasta uns 2,25 GB por hora para cada pessoa que assiste, e o Metered diz que conta
-entrada e saída, o que dobra. 500 MB acabam em poucos minutos. Só gasta quem passa pelo TURN, mas
-com o modo privado ligado são todos.
+## 5. Configurar login com Discord
 
-O TURN da Cloudflare tem franquia maior (1.000 GB por mês), mas **ainda não funciona aqui**: ele
-exige que o servidor peça senhas temporárias a eles, e isso não está programado.
+1. Acesse <https://discord.com/developers/applications> e selecione ou crie uma aplicação.
+2. Na configuração OAuth2, copie o **Client ID** e gere o **Client Secret**.
+3. Cadastre como URL de redirecionamento:
+   `https://SEU-ENDERECO/auth/discord/callback`
+4. Configure `DISCORD_CLIENT_ID` e `DISCORD_CLIENT_SECRET` no painel da Discloud.
+5. Salve e execute **Rebuild**.
 
-## 5. Login com Discord (opcional)
+A URL de redirecionamento cadastrada no Discord deve corresponder exatamente à URL pública da aplicação.
 
-1. Em <https://discord.com/developers/applications>, clique em **New Application**.
-2. Na aba **OAuth2**, copie o **Client ID** e gere o **Client Secret**.
-3. Em **Redirects**, adicione exatamente `https://SEU-ENDERECO/auth/discord/callback`.
-4. Coloque os dois valores nas variáveis do passo 3, salve e faça **Rebuild**.
+## 6. Validar a publicação
 
-## 6. Testar antes de chamar os amigos
+Antes de compartilhar o endereço:
 
 - [ ] A página abre no computador e no celular.
-- [ ] Em **Logs** aparece `Primeira conexão: via proxy, 1 endereço(s)`. Se o número for outro, ou se
-      aparecer `direta, sem proxy`, guarde a linha e me mostre: isso muda como o site reconhece o IP
-      das pessoas.
-- [ ] Você cria a sala. **Quem cria vira o dono**, então crie antes de mandar o convite.
-- [ ] Um amigo em **outra internet** entra, vê sua tela e ouve sua voz.
-- [ ] Vocês dois compartilham ao mesmo tempo e um assiste o outro.
-- [ ] Alguém entra pelo celular **no 4G, com o Wi-Fi desligado**, e assiste.
-- [ ] Se configurou o TURN: nas configurações, em **Privacidade**, ligue **Esconder meu IP** e veja
-      se o vídeo volta. Se voltar, o TURN está funcionando.
-- [ ] Se configurou o Discord: o botão **Conectar Discord** traz seu nome e sua foto.
-- [ ] Reinicie a aplicação no painel. A sala tem que continuar existindo, com você como dono.
+- [ ] O endpoint `/health` retorna status `ok`.
+- [ ] É possível criar uma sala e entrar nela por outro navegador.
+- [ ] Áudio, chat e compartilhamento de tela funcionam.
+- [ ] Duas pessoas conseguem transmitir e assistir simultaneamente.
+- [ ] A conexão funciona entre redes diferentes, incluindo uma rede móvel.
+- [ ] Se configurou TURN, confirme nas ferramentas de diagnóstico do navegador que a conexão está usando relay quando esperado.
+- [ ] Se configurou Discord, o fluxo de login e retorno OAuth funciona.
+- [ ] Após reiniciar a aplicação, os dados persistentes esperados continuam disponíveis.
 
-## 7. Manter só entre amigos
+## 7. Restringir o acesso à sala
 
-O site em si é aberto: quem souber o endereço consegue abrir a página e criar salas. O que você
-protege é a **sua sala**:
+O site é público: qualquer pessoa que conheça o endereço pode abrir a página. Para manter uma sala entre amigos:
 
-1. Ao criar, coloque **senha** e marque **Não mostrar na lista de salas**.
-2. Mande o convite só no privado, nunca em grupo grande.
-3. Quando todos entrarem, clique no **cadeado** e tranque a sala.
+1. Defina uma senha para a sala.
+2. Oculte a sala da listagem, se essa opção estiver disponível.
+3. Compartilhe o convite somente com as pessoas autorizadas.
+4. Tranque a sala depois que todos entrarem.
 
-Comece com 3 a 5 pessoas por alguns dias. Quem compartilha envia uma cópia do vídeo para cada um
-que assiste, então o limite costuma ser a internet de quem transmite.
+A senha da sala não substitui controles de segurança da aplicação ou da hospedagem.
 
-## Atualizar depois
+## Atualizar uma aplicação existente
 
-1. Dentro da aplicação, clique em **Backup** e baixe o arquivo. É a sua volta, se algo der errado.
-2. Envie o `discordios-deploy.zip` novo como **commit**, não como aplicação nova. A documentação
-   mostra dois jeitos fáceis: o comando `/commit` do bot no servidor da Discloud, ou a extensão da
-   Discloud no VS Code.
-3. O commit troca só os arquivos enviados. As salas e as visitas não vão no pacote, então ficam.
-4. Repita o passo 6.
+1. Gere um novo `discordios-deploy.zip` com os arquivos da versão atual.
+2. Atualize a aplicação existente pelo método de commit/upload suportado pela Discloud.
+3. Não exclua a aplicação para atualizá-la.
+4. Confirme os logs, teste `/health` e repita a validação da seção 6.
 
-**Para voltar atrás:** envie por commit o conteúdo do backup, tirando `rooms.json` e `visits.json`
-para não perder as salas novas. Emergência? Pare a aplicação no painel e o site sai do ar.
+Antes de atualizar, faça backup dos dados persistentes pelo mecanismo disponibilizado pela aplicação. Guarde o backup em local privado e nunca o envie ao GitHub.
 
-**Não exclua a aplicação para atualizar:** as salas saem do ar junto.
+## Diagnóstico rápido
 
-## Se der problema
-
-| O que aparece | O que fazer |
+| Problema | Verificação |
 |---|---|
-| O site não abre | Confira o plano, se `ID` é igual ao subdomínio e se a aplicação está ligada |
-| Abre, mas não conecta; log `origem ... é diferente do site` | `PUBLIC_URL` está errado. Copie o endereço exato, salve e faça Rebuild |
-| Log `Sem servidor TURN` | Normal sem o passo 4. Se já fez, faltou salvar ou dar Rebuild |
-| Tela preta só para um amigo | Quase sempre é a rede dele: precisa do TURN |
-| Log `limite atingido` com pouca gente | Crie a variável `TRUST_PROXY` com valor `1` e faça Rebuild |
-| Discord diz `redirect_uri` inválido | O endereço em Redirects tem que ser idêntico ao do passo 5 |
+| O site não abre | Confira se a aplicação está ativa, se o domínio está correto e se o plano permite hospedar o serviço. |
+| Erro de origem ou domínio | Verifique se `PUBLIC_URL` corresponde exatamente à URL pública, incluindo HTTPS. |
+| Conexão de vídeo falha em algumas redes | Verifique a configuração e o funcionamento do TURN. |
+| Login Discord retorna erro de redirecionamento | Compare a URL cadastrada no Discord com `https://SEU-ENDERECO/auth/discord/callback`. |
+| Alterações não aparecem | Confirme que salvou as variáveis e executou Rebuild ou o processo de atualização. |
+| Limite de requisições parece incorreto | Revise a configuração de proxy confiável da aplicação e os logs antes de alterar `TRUST_PROXY`. |
