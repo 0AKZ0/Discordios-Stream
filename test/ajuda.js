@@ -35,7 +35,7 @@ async function subir(env = {}, dados) {
   };
   // Abre uma conexão; null se o servidor recusar
   s.abrir = (headers = {}) => new Promise((ok) => {
-    const w = new WebSocket(`ws://localhost:${port}`, { headers });
+    const w = new WebSocket(`ws://localhost:${port}`, { headers: { Origin: `http://localhost:${port}`, ...headers } });
     w.msgs = [];
     w.on('message', (d) => w.msgs.push(JSON.parse(d)));
     w.on('open', () => { s.abertas.push(w); ok(w); });

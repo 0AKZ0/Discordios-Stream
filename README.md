@@ -43,10 +43,15 @@ Tudo é opcional. Copie o `.env.example` para `.env` e preencha o que precisar:
 | `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL` | Ajuda quem está no 4G ou em redes fechadas a conseguir assistir |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Liga o login com Discord |
 | `PUBLIC_URL` | Endereço público do site |
+| `GIPHY_API_KEY` | Busca de GIFs e figurinhas pelo servidor (opcional) |
 
-As outras opções estão explicadas no próprio `.env.example`. Nunca envie o `.env` para o GitHub.
+As outras opções estão explicadas no próprio `.env.example`. Nunca envie `.env`, arquivos de chave ou backups com credenciais para o GitHub. A chave GIPHY é usada apenas no servidor; configure `GIPHY_API_KEY` nas variáveis de ambiente.
 
 Para colocar no ar na Discloud, siga o [PUBLICAR.md](PUBLICAR.md).
+
+## Segurança
+
+Consulte [`SECURITY.md`](SECURITY.md) para as práticas de segurança, reporte de vulnerabilidades e configuração de proteção do repositório.
 
 ## Como funciona
 

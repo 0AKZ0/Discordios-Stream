@@ -155,12 +155,18 @@ const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ===== Sessão persistente — F5 volta pra mesma sala =====
-const saveSession = (patch) =>
-  localStorage.setItem('session', JSON.stringify({
-    ...JSON.parse(localStorage.getItem('session') || '{}'), ...patch,
-  }));
+const saveSession = (patch) => {
+  const safe = { ...JSON.parse(localStorage.getItem('session') || '{}'), ...patch };
+  delete safe.pass; // senha de sala nunca fica persistida no localStorage
+  localStorage.setItem('session', JSON.stringify(safe));
+};
 const clearSession = () => localStorage.removeItem('session');
 const savedSession = JSON.parse(localStorage.getItem('session') || 'null');
+// Migra sessões antigas que ainda guardavam senha em texto puro.
+if (savedSession && Object.hasOwn(savedSession, 'pass')) {
+  delete savedSession.pass;
+  localStorage.setItem('session', JSON.stringify(savedSession));
+}
 let autoJoining = false;
 
 // Sempre cai no lobby — fechar a guia e voltar não reentra na sala sozinho.
@@ -172,7 +178,8 @@ if (switchFlag && savedSession?.room && savedName) {
   autoJoining = true;
   myName = savedName;
   roomName = savedSession.room;
-  joinPassword = savedSession.pass || '';
+  joinPassword = sessionStorage.getItem('switchPassword') || '';
+  sessionStorage.removeItem('switchPassword');
   document.body.classList.add('in-room');
   joinOverlay.classList.add('hidden');
   $('myStatus').textContent = 'conectando…';
@@ -505,7 +512,7 @@ function connect() {
         createHidden = false;
         if (roomNick !== myName) toast(`Já tem "${myName}" na sala: você aparece como ${roomNick}`, '', 'users');
         privacyNotice();
-        saveSession({ room: roomName, pass: joinPassword });
+        saveSession({ room: roomName });
         history.replaceState(null, '', `?sala=${encodeURIComponent(roomName)}`); // tira a senha da URL
 
         // Reconnect: retoma minha transmissão (capture ainda tá vivo)
@@ -2549,7 +2556,7 @@ function notify(title, body) {
 
 // ===== Picker: Emoji / GIFs / Figurinhas =====
 // Chave grátis em https://developers.giphy.com → Create App → API Key → cola aqui
-const GIPHY_KEY = '8nCvfUNhlmbPNLBiUXUyrpXU9VUQC03P';
+// A chave GIPHY fica no servidor; o navegador consulta apenas /api/giphy.
 const EMOJIS = [
   '😀','😂','🤣','😊','😍','🥰','😘','😎','🤩','😜','🤪','😏','😌','🙃','😴','🤤',
   '🤯','🥳','😱','🤗','🤔','🤨','😐','😬','😢','😭','😤','😡','🥺','😳','😇','😉',
@@ -2595,16 +2602,12 @@ stSearch.oninput = () => debouncedGiphy(stGrid, 'stickers', stSearch.value.trim(
 // onPick: o que fazer com o GIF escolhido (padrão: mandar no chat)
 async function searchGiphy(grid, kind, q, onPick = (g) => sendGif(g.images.original.url)) {
   const turn = grid.turn = (grid.turn || 0) + 1; // resposta atrasada não apaga a busca nova
-  if (!GIPHY_KEY) {
-    grid.innerHTML = '<div class="gif-hint">Configure a chave GIPHY em app.js<br>(grátis em developers.giphy.com)</div>';
-    return;
-  }
   grid.innerHTML = '<div class="gif-hint">Buscando…</div>';
   try {
-    const endpoint = q
-      ? `https://api.giphy.com/v1/${kind}/search?api_key=${GIPHY_KEY}&q=${encodeURIComponent(q)}&limit=24&rating=pg-13`
-      : `https://api.giphy.com/v1/${kind}/trending?api_key=${GIPHY_KEY}&limit=24&rating=pg-13`;
-    const { data } = await (await fetch(endpoint)).json();
+    const params = new URLSearchParams({ kind, q });
+    const response = await fetch(`/api/giphy?${params}`);
+    if (!response.ok) throw new Error(`GIPHY ${response.status}`);
+    const { data } = await response.json();
     if (turn !== grid.turn) return;
     grid.innerHTML = '';
     if (!data.length) { grid.innerHTML = '<div class="gif-empty">Nada encontrado</div>'; return; }
@@ -2715,7 +2718,8 @@ function switchRoom(r) {
     pwd = prompt(`Senha da sala #${r.name}:`);
     if (pwd === null || !pwd) return;
   }
-  saveSession({ room: r.name, pass: pwd, wasSharing: false });
+  sessionStorage.setItem('switchPassword', pwd);
+  saveSession({ room: r.name, wasSharing: false });
   sessionStorage.setItem('switchJoin', '1'); // clique explícito → reentra direto
   location.href = inviteUrl(r.name); // a senha vai pela sessão, não pela URL
 }

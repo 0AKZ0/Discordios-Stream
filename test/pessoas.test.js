@@ -94,7 +94,7 @@ test('14. dono volta e retoma a sala; substituto não bloqueia nem oculta', asyn
     const volta = await s.entrar('z', { key: ka });
     assert.equal(volta.r.isHost, true); assert.equal(volta.r.owner, true);
     assert.equal((await b.w.espera('host-changed')).hostId, volta.r.peerId);
-    await sleep(1200);
+    await sleep(2500);
     await s.parar(); s = await subir({}, s.data);
     const outro = await s.entrar('z', { key: chave() });
     assert.equal(outro.r.owner, false);
