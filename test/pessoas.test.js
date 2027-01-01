@@ -1,4 +1,4 @@
-// Fase 2 (PLANO.md): poderes do dono, bloqueio, sala oculta, nomes, modo privado e visitas
+// Fase 2 (PLANO.md): poderes do dono, bloqueio, sala oculta, nomes e visitas
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -6,7 +6,6 @@ const { subir, sleep } = require('./ajuda');
 
 const com = (env, fn) => async () => { const s = await subir(env); try { await fn(s); } finally { await s.parar(); } };
 const chave = () => crypto.randomBytes(24).toString('hex');
-const TURN = { TURN_URLS: 'turn:t.test', TURN_SECRET: 'x' };
 const fechou = async (w, ms = 1500) => { for (let i = 0; i < ms / 20 && w.readyState !== 3; i++) await sleep(20); return w.readyState === 3; };
 
 test('13. dono expulsa: a pessoa sai e não volta na hora', com({}, async (s) => {
@@ -21,11 +20,11 @@ test('13. dono expulsa: a pessoa sai e não volta na hora', com({}, async (s) =>
   assert.equal((await s.json('/rooms'))[0].users, 2);
 }));
 
-test('13b. quem não é host não expulsa, não tranca e não oculta', com(TURN, async (s) => {
+test('13b. quem não é host não expulsa, não tranca e não oculta', com({}, async (s) => {
   const a = await s.entrar('z', { key: chave() }), b = await s.entrar('z', { key: chave() });
   b.w.envia({ type: 'kick', to: a.r.peerId });
   b.w.envia({ type: 'kick', to: a.r.peerId, ban: true });
-  b.w.envia({ type: 'room-set', locked: true, hidden: true, relay: true });
+  b.w.envia({ type: 'room-set', locked: true, hidden: true });
   await sleep(200);
   assert.equal(a.w.readyState, 1);
   assert.equal((await s.json('/rooms')).length, 1);
@@ -147,26 +146,12 @@ test('17. nome repetido ganha número, mesmo disfarçado', com({}, async (s) => 
   assert.equal((await w.espera('your-name')).name, 'Ana (5)');
 }));
 
-test('18. modo privado: endereço de verdade não passa pelo servidor', com(TURN, async (s) => {
+test('18. modo privado não existe mais: o pedido antigo é ignorado e a conexão passa', com({}, async (s) => {
   const a = await s.entrar('z', { key: chave() }), b = await s.entrar('z', { key: chave() });
-  a.w.envia({ type: 'room-set', relay: true });
-  assert.equal((await b.w.espera('room-state')).room.relay, true);
-  const ice = (candidate) => b.w.envia({ type: 'ice', to: a.r.peerId, cid: 'c', candidate: { candidate } });
-  ice('candidate:1 1 udp 1 187.1.2.3 5000 typ srflx raddr 192.168.0.5 rport 1');
-  ice('candidate:2 1 udp 1 192.168.0.5 5000 typ host');
-  ice('candidate:3 1 udp 1 5.5.5.5 5000 typ relay raddr 187.1.2.3 rport 777');
-  const sdp = ['v=0', 'o=- 1 2 IN IP4 187.1.2.3', 'c=IN IP4 187.1.2.3', 'a=rtcp:9 IN IP4 187.1.2.3', 'a=candidate:1 1 udp 1 187.1.2.3 5000 typ srflx', 'a=mid:0', ''].join('\r\n');
-  b.w.envia({ type: 'offer', to: a.r.peerId, cid: 'c', sdp: { type: 'offer', sdp } });
-  assert.match((await a.w.espera('offer')).sdp.sdp, /a=mid:0/);
-  assert.equal(a.w.msgs.filter((m) => m.type === 'ice').length, 1);
-  assert.doesNotMatch(JSON.stringify(a.w.msgs), /187\.1\.2\.3|192\.168\.0\.5/);
-}));
-
-test('18b. sem TURN o modo privado não liga (ninguém conseguiria conectar)', com({}, async (s) => {
-  const a = await s.entrar('z', { key: chave() });
-  assert.equal(a.r.canRelay, false);
   a.w.envia({ type: 'room-set', relay: true }); await sleep(100);
-  assert.equal((await s.entrar('z')).r.room.relay, false);
+  assert.equal((await s.entrar('z')).r.room.relay, undefined);
+  b.w.envia({ type: 'ice', to: a.r.peerId, cid: 'c', candidate: { candidate: 'candidate:2 1 udp 1 192.168.0.5 5000 typ host' } });
+  assert.match((await a.w.espera('ice')).candidate.candidate, /typ host/);
 }));
 
 test('19. visitas contam uma vez por pessoa', com({ TRUST_PROXY: '1' }, async (s) => {

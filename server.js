@@ -7,9 +7,9 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { bucket, windowCounter, clientIp } = require('./lib/limites');
 const { writeJson, readJson, hashPassword, checkPassword, isOldHash } = require('./lib/dados');
-const { identity, uniqueName, relayCandidate, relaySdp } = require('./lib/pessoas');
+const { identity, uniqueName } = require('./lib/pessoas');
 
-// Lê o .env (se existir) — credenciais de TURN e ajustes ficam fora do código
+// Lê o .env (se existir) — chaves e ajustes ficam fora do código
 try { process.loadEnvFile(path.join(__dirname, '.env')); } catch {}
 
 const app = express();
@@ -102,7 +102,6 @@ const newRoom = (r = {}) => ({
   owner: r.owner?.key ? r.owner : null,          // { key, did }: quem criou (navegador e conta do Discord)
   bans: Array.isArray(r.bans) ? r.bans : [],     // [{ id, key, did, name }]
   hidden: !!r.hidden,   // fora da lista: só por convite
-  relay: !!r.relay,     // modo privado: vídeo e voz sempre pelo TURN
   locked: false,        // trancada: só volta quem já estava
   members: new Set(),   // chaves de quem já entrou (pra voltar com a sala trancada)
   kicked: new Map(),    // chave → até quando não pode voltar
@@ -123,7 +122,7 @@ if (rooms.size) console.log(`  ${rooms.size} sala(s) restaurada(s) do rooms.json
 // Salva salas em disco (debounced — só dados persistentes, sem peers/ws)
 let saveTimer;
 const writeRooms = () => writeJson(ROOMS_FILE, [...rooms.entries()].map(([name, r]) => ({
-  name, password: r.password, used: r.used, owner: r.owner, bans: r.bans, hidden: r.hidden, relay: r.relay, createdAt: r.createdAt, lastActive: r.lastActive,
+  name, password: r.password, used: r.used, owner: r.owner, bans: r.bans, hidden: r.hidden, createdAt: r.createdAt, lastActive: r.lastActive,
 })));
 function saveRooms() {
   clearTimeout(saveTimer);
@@ -168,45 +167,16 @@ function evictRoom() {
   return !!worst && rooms.delete(worst.name);
 }
 
-// ICE servers pro cliente. STUN basta pra maioria; TURN retransmite o vídeo quando
-// o P2P não fecha (CGNAT/4G) e exige conta própria. Configure no .env:
-//   TURN_URLS + TURN_SECRET (recomendado: credencial temporária por pessoa), ou
-//   TURN_URLS + TURN_USERNAME + TURN_CREDENTIAL, ou ICE_SERVERS com o JSON completo
-// Credencial de TURN só vai pra quem entrou numa sala; /rtc-config mostra apenas STUN.
-const DEFAULT_ICE = [
+// STUN: ajuda cada navegador a descobrir o próprio endereço pra conectar direto no outro
+const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
 ];
-let iceServers = DEFAULT_ICE;
-if (process.env.ICE_SERVERS) {
-  try {
-    const parsed = JSON.parse(process.env.ICE_SERVERS);
-    if (!Array.isArray(parsed)) throw new Error('precisa ser uma lista');
-    iceServers = parsed;
-  } catch (e) { console.warn('  ICE_SERVERS inválido, usando o padrão:', e.message); }
-}
-const TURN_URLS = (process.env.TURN_URLS || '').split(',').map((u) => u.trim()).filter(Boolean);
-const TURN_TTL = 24 * 60 * 60; // segundos
-const isTurn = (s) => [].concat(s?.urls || []).some((u) => /^turns?:/.test(u));
-const publicIce = iceServers.filter((s) => !isTurn(s));
-function iceFor(peerId) {
-  if (!TURN_URLS.length) return iceServers;
-  let username = process.env.TURN_USERNAME || '', credential = process.env.TURN_CREDENTIAL || '';
-  if (process.env.TURN_SECRET) { // padrão "TURN REST API" (coturn e compatíveis)
-    username = `${Math.floor(Date.now() / 1000) + TURN_TTL}:${peerId}`;
-    credential = crypto.createHmac('sha1', process.env.TURN_SECRET).update(username).digest('base64');
-  }
-  return [...iceServers, { urls: TURN_URLS, username, credential }];
-}
-if (!TURN_URLS.length && !iceServers.some(isTurn)) {
-  console.warn('  Sem servidor TURN: quem está em 4G/CGNAT pode não conseguir assistir (veja .env.example)');
-}
-const canRelay = TURN_URLS.length > 0 || iceServers.some(isTurn);
-app.get('/rtc-config', (req, res) => res.json({ iceServers: publicIce }));
+app.get('/rtc-config', (req, res) => res.json({ iceServers: ICE_SERVERS }));
 
 // Monitoramento / verificação pós-deploy
 app.get('/health', (req, res) => res.json({ status: 'ok', uptime: Math.round(process.uptime()) }));
- 
+
 // Proxy GIPHY: a chave fica no ambiente do servidor, nunca no bundle público.
 const GIPHY_API_KEY = process.env.GIPHY_API_KEY || '';
 const giphyRequests = windowCounter(60, 10 * 60 * 1000);
@@ -443,24 +413,23 @@ const createdRooms = windowCounter(10, 10 * 60 * 1000);   // por IP
 const KB = 1024;
 const SIZES = {
   join: 160 * KB, 'update-profile': 160 * KB, offer: 64 * KB, answer: 64 * KB, ice: 4 * KB, chat: 8 * KB,
-  watch: KB, unwatch: KB, 'view-size': KB, react: KB, typing: KB, 'ice-servers': KB,
+  watch: KB, unwatch: KB, 'view-size': KB, react: KB, typing: KB,
   'stream-started': KB, 'stream-stopped': KB, 'voice-started': KB, 'voice-stopped': KB, 'voice-mute': KB, speaking: KB,
   'room-set': KB, kick: KB, unban: KB,
 };
 
 // Repassa só os campos que o outro lado usa, com tipo e tamanho conferidos
 const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : undefined);
-function cleanSignal(msg, relayOnly) {
+function cleanSignal(msg) {
   const out = { type: msg.type, cid: str(msg.cid, 64), kind: msg.kind === 'voice' ? 'voice' : undefined, low: msg.low === true || undefined };
   if (msg.type === 'offer' || msg.type === 'answer') {
     const sdp = str(msg.sdp?.sdp, 64 * KB);
     if (!sdp) return null;
-    out.sdp = { type: msg.type, sdp: relayOnly ? relaySdp(sdp) : sdp };
+    out.sdp = { type: msg.type, sdp };
   }
   if (msg.type === 'ice') {
     const c = msg.candidate;
-    let candidate = str(c?.candidate, 2048);
-    if (relayOnly && candidate) candidate = relayCandidate(candidate);
+    const candidate = str(c?.candidate, 2048);
     if (typeof candidate !== 'string') return null;
     out.candidate = {
       candidate, sdpMid: str(c.sdpMid, 64),
@@ -472,7 +441,7 @@ function cleanSignal(msg, relayOnly) {
 }
 
 // Tipos que aparecem pra sala inteira — limite mais apertado que a sinalização
-const NOISY = new Set(['chat', 'react', 'typing', 'update-profile', 'stream-started', 'voice-started', 'voice-mute', 'ice-servers', 'room-set', 'kick', 'unban']);
+const NOISY = new Set(['chat', 'react', 'typing', 'update-profile', 'stream-started', 'voice-started', 'voice-mute', 'room-set', 'kick', 'unban']);
 
 function send(ws, msg) {
   if (ws.readyState !== ws.OPEN) return;
@@ -489,11 +458,11 @@ function broadcast(room, msg, exceptId) {
 
 // ===== Dono, host e regras da sala =====
 // Dono: quem criou, reconhecido quando volta. Host: o dono, ou quem está há mais tempo se
-// ele não estiver. O host expulsa e tranca; bloquear, ocultar e modo privado são só do dono
+// ele não estiver. O host expulsa e tranca; bloquear e ocultar são só do dono
 const KICK_MS = 5 * 60 * 1000;
 const LOCK_KEEP_MS = 2 * 60 * 1000; // trancada e vazia: destranca (senão ninguém mais entraria)
 const isOwner = (r, p) => !!r.owner && (r.owner.key === p.key || (!!r.owner.did && r.owner.did === p.user?.id));
-const roomState = (r) => ({ locked: r.locked, hidden: r.hidden, relay: r.relay, private: !!r.password });
+const roomState = (r) => ({ locked: r.locked, hidden: r.hidden, private: !!r.password });
 const banList = (r) => r.bans.map(({ id, name }) => ({ id, name })); // as chaves não saem daqui
 
 function electHost(r) {
@@ -715,13 +684,11 @@ wss.on('connection', (ws, req) => {
       hostId: room.hostId,
       owner,
       bans: owner ? banList(room) : undefined,
-      canRelay,
       room: roomState(room),
       private: !!room.password,
       peers: peersList,
       streamers: [...room.streamers],
       voicers: [...room.voicers],
-      iceServers: iceFor(peerId),
     });
     broadcast(room, { type: 'peer-joined', peerId, name: peer.name, avatar: peer.avatar, uid: peer.uid, pid: peer.pid, owner }, peerId);
   }
@@ -731,10 +698,6 @@ wss.on('connection', (ws, req) => {
     const me = room.peers.get(peerId);
     if (!me) return;
     switch (msg.type) {
-      case 'ice-servers': // renova a credencial temporária do TURN
-        send(ws, { type: 'ice-servers', iceServers: iceFor(peerId) });
-        break;
-
       case 'update-profile': {
         me.wanted = cleanText(msg.name, 32) || me.wanted;
         me.name = uniqueName(me.wanted, [...room.peers.values()].filter((p) => p !== me).map((p) => p.name));
@@ -753,8 +716,6 @@ wss.on('connection', (ws, req) => {
         }
         if (isOwner(room, me)) {
           if (typeof msg.hidden === 'boolean') room.hidden = msg.hidden;
-          // Sem TURN ninguém conectaria: só dá pra desligar
-          if (typeof msg.relay === 'boolean') room.relay = msg.relay && canRelay;
         }
         if (JSON.stringify(roomState(room)) === before) return;
         saveRooms();
@@ -787,7 +748,7 @@ wss.on('connection', (ws, req) => {
       case 'view-size':
       case 'unwatch': {
         const target = room.peers.get(msg.to);
-        const clean = target && cleanSignal(msg, room.relay);
+        const clean = target && cleanSignal(msg);
         if (clean) send(target.ws, { ...clean, from: peerId });
         break;
       }

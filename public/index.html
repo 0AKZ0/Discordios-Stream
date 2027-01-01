@@ -1940,7 +1940,7 @@ margin-bottom: 6px;
       .room-item .room-pass-inline { order: 5; flex: 1 0 100%; width: 100%; }
     }
   
-    /* ===== Dono da sala, menu da pessoa e privacidade ===== */
+    /* ===== Dono da sala, menu da pessoa ===== */
     [hidden] { display: none !important; }
     .check { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-muted); cursor: pointer; margin-top: 12px; }
     .check input, .opt-row input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--blurple); cursor: pointer; color-scheme: dark; }
@@ -2362,13 +2362,12 @@ margin-bottom: 6px;
       <label class="opt-row"><span><b>Trancar sala</b><small>Ninguém novo entra. Quem já está pode cair e voltar.</small></span><input type="checkbox" id="optLocked" /></label>
       <div id="ownerOpts">
         <label class="opt-row"><span><b>Ocultar da lista</b><small>Só entra quem tiver o convite ou souber o nome.</small></span><input type="checkbox" id="optHidden" /></label>
-        <label class="opt-row"><span><b>Modo privado</b><small id="optRelayNote"></small></span><input type="checkbox" id="optRelay" /></label>
       </div>
       <div id="banBox" hidden>
         <div class="set-title set-sep">Bloqueados</div>
         <div class="ban-list" id="banList"></div>
       </div>
-      <div class="cap-note" id="hostOnly">Ocultar, modo privado e bloqueios são só do dono da sala.</div>
+      <div class="cap-note" id="hostOnly">Ocultar e bloquear são só do dono da sala.</div>
     </div>
   </div>
 
@@ -2513,9 +2512,6 @@ margin-bottom: 6px;
         <select id="setVoiceOut"><option value="">Padrão do sistema</option></select>
         <div class="set-note">Se der eco na transmissão, escolha o fone aqui.</div>
 
-        <div class="set-title set-sep">Privacidade</div>
-        <label class="check"><input type="checkbox" id="setRelay" />Esconder meu IP</label>
-        <div class="set-note" id="setRelayNote"></div>
       </div>
     </div>
   </main>

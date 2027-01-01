@@ -180,14 +180,11 @@ test('8d. proxy GIPHY não expõe nem exige chave no cliente', com({}, async (s)
   assert.doesNotMatch(client, /api_key=/);
 }));
 
-test('9. credencial do TURN só pra quem entrou, e temporária', com({ TURN_URLS: 'turn:t.test', TURN_SECRET: 'segredo-mestre' }, async (s) => {
+test('9. o servidor só oferece STUN: nenhuma credencial de conexão vai pro navegador', com({ TURN_URLS: 'turn:t.test', TURN_SECRET: 'segredo-mestre' }, async (s) => {
   const publico = await (await fetch(`${s.url}/rtc-config`)).text();
-  assert.doesNotMatch(publico, /credential|turn:/);
+  assert.match(publico, /stun:/);
   const { r } = await s.entrar('z');
-  const turn = r.iceServers.find((x) => x.credential);
-  assert.ok(+turn.username.split(':')[0] > Date.now() / 1000);
-  assert.equal(turn.credential, crypto.createHmac('sha1', 'segredo-mestre').update(turn.username).digest('base64'));
-  assert.ok(!JSON.stringify(r).includes('segredo-mestre'));
+  assert.doesNotMatch(publico + JSON.stringify(r), /credential|turns?:|segredo-mestre/);
 }));
 
 test('10. perfil atualizado com prova vencida não tira o selo do Discord', com({ DISCORD_CLIENT_ID: '1', DISCORD_CLIENT_SECRET: 's' }, async (s) => {

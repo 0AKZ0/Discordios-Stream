@@ -17,20 +17,15 @@ let userMuted = false;            // mute escolhido pelo usuário (sobrevive a t
 let reconnectTries = 0;
 let reconnectTimer;
 
-// ICE servers vêm do servidor (STUN + TURN fallback pro P2P furar CGNAT/móvel)
-// Ao entrar na sala ele manda também o TURN, com credencial temporária
+// Servidores STUN: ajudam os navegadores a se acharem; o vídeo vai direto entre eles
 let RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 fetch('/rtc-config')
   .then((r) => r.json())
   .then((c) => { if (c.iceServers?.length) RTC_CONFIG = { iceServers: c.iceServers }; })
   .catch(() => {});
 
-// Modo privado: vídeo e voz passam pelo TURN e ninguém descobre o IP de ninguém.
-// Vale pra sala toda (o dono liga) ou só pra mim (configurações)
-let roomState = { locked: false, hidden: false, relay: false, private: false };
-let canRelay = false;
-let relayMe = localStorage.getItem('relayMe') === '1';
-const rtcConfig = () => ({ ...RTC_CONFIG, iceTransportPolicy: roomState.relay || relayMe ? 'relay' : 'all' });
+let roomState = { locked: false, hidden: false, private: false };
+localStorage.removeItem('relayMe'); // opção que não existe mais
 
 // Contador de visitas — incrementa 1x por sessão, mas sempre exibe
 const counted = sessionStorage.getItem('visited');
@@ -265,7 +260,6 @@ const UPD_NOTES = [
   { icon: 'users', t: 'Quem está na sala aparece em cartões quando ninguém compartilha, e dá pra recolher a lateral' },
   { icon: 'lock', t: 'A sala agora tem dono: dá pra expulsar, bloquear, trancar a sala e tirar ela da lista' },
   { icon: 'mic-off', t: 'Silencie ou ignore alguém só pra você, no menu ao lado do nome' },
-  { icon: 'eye', t: 'Modo privado: esconda seu IP de quem está na sala, quando o servidor permitir' },
   { icon: 'screen', t: 'Assista a tela de outra pessoa sem parar a sua transmissão' },
   { icon: 'users', t: 'Barra embaixo do vídeo mostra de quem é a tela e troca com um clique' },
   { icon: 'mic', t: 'Mute do microfone sem sair da voz — botão "Mutar" ou tecla M' },
@@ -481,7 +475,6 @@ function connect() {
         if (joined) setAsideMedia(); // voltei de uma queda
         myId = msg.peerId;
         isHost = msg.isHost;
-        if (msg.iceServers?.length) RTC_CONFIG = { iceServers: msg.iceServers };
         hostId = msg.hostId;
         joined = true;
         reconnectTries = 0;
@@ -493,7 +486,6 @@ function connect() {
         roomNick = msg.name;
         iAmOwner = msg.owner;
         bans = msg.bans || [];
-        canRelay = msg.canRelay;
         roomState = msg.room;
         renderRoomState();
         streamers.clear();
@@ -548,10 +540,6 @@ function connect() {
         autoJoining = false;
         break;
 
-      case 'ice-servers': // credencial do TURN renovada (vale pras próximas conexões)
-        if (msg.iceServers?.length) RTC_CONFIG = { iceServers: msg.iceServers };
-        break;
-
       case 'join-error':
         // Recusado na volta de uma queda (trancada, bloqueado…): sai de vez, soltando tela e mic
         if (joined) { leaveRoom(msg.reason); break; }
@@ -580,10 +568,6 @@ function connect() {
         roomState = msg.room;
         if (old.locked !== roomState.locked) addChatSys(roomState.locked ? 'Sala trancada: ninguém novo entra' : 'Sala destrancada');
         if (old.hidden !== roomState.hidden) addChatSys(roomState.hidden ? 'Sala oculta: só entra quem tiver o convite' : 'A sala voltou pra lista');
-        if (old.relay !== roomState.relay) {
-          addChatSys(roomState.relay ? 'Modo privado ligado: ninguém vê o IP de ninguém' : 'Modo privado desligado: a conexão volta a ser direta');
-          reconnectMedia();
-        }
         renderRoomState();
         refreshChannelsSoon();
         break;
@@ -787,9 +771,6 @@ function connect() {
     scheduleReconnect();
   };
 }
-
-// A credencial do TURN vale 24h: renova antes de vencer em chamadas longas
-setInterval(() => { if (joined) wsSend({ type: 'ice-servers' }); }, 6 * 60 * 60 * 1000);
 
 // Reconecta com backoff exponencial (1s, 2s, 4s… até 15s)
 function scheduleReconnect() {
@@ -1060,7 +1041,10 @@ const lowViewers = new Set();
 const setLow = (id, on) => (on ? lowViewers.add(id) : lowViewers.delete(id));
 
 // Aplica os parâmetros de envio num sender (res/fps/bitrate ao vivo, sem recapturar)
+// O navegador recusa uma mudança enquanto a anterior não termina: a última pedida espera a vez
+const encodingBusy = new Map(); // sender -> último pedido que chegou no meio (ou null)
 function applyEncodingParams(sender, low = false) {
+  if (encodingBusy.has(sender)) { encodingBusy.set(sender, { low }); return; }
   const p = sender.getParameters();
   p.encodings = p.encodings?.length ? p.encodings : [{}];
   const enc = p.encodings[0];
@@ -1086,7 +1070,12 @@ function applyEncodingParams(sender, low = false) {
   // Sob carga, sacrifica resolução em vez de fps — stream de jogo fluida
   // (mantém framerate, degrada nitidez, nunca sopa de pixel)
   p.degradationPreference = 'maintain-framerate';
-  sender.setParameters(p).catch((e) => console.warn('setParameters falhou:', e));
+  encodingBusy.set(sender, null);
+  sender.setParameters(p).catch((e) => console.warn('setParameters falhou:', e)).finally(() => {
+    const next = encodingBusy.get(sender);
+    encodingBusy.delete(sender);
+    if (next && sender.track && localStream) applyEncodingParams(sender, next.low);
+  });
 }
 
 // Aplica as configurações ao vivo, sem reiniciar a transmissão
@@ -1334,7 +1323,7 @@ function getSharedAudioTrack() {
 async function offerTo(viewerId) {
   closeSendConn(viewerId);
   if (!localStream) return;
-  const pc = new RTCPeerConnection(rtcConfig());
+  const pc = new RTCPeerConnection(RTC_CONFIG);
   pc.cid = uid(); // identifica esta conexão na sinalização (ver findConn)
   sendConns.set(viewerId, pc);
   updateWatching();
@@ -1416,7 +1405,7 @@ async function handleOffer(msg) {
     return;
   }
   if (v.pc) { iceQueue.delete(v.pc); v.pc.close(); }
-  const pc = new RTCPeerConnection(rtcConfig());
+  const pc = new RTCPeerConnection(RTC_CONFIG);
   pc.cid = msg.cid;
   v.pc = pc;
   v.stream = null;
@@ -1464,7 +1453,7 @@ function retryWatch(streamerId) {
   }
   skipView.add(streamerId);
   dropView(streamerId);
-  toast(`Não foi possível conectar à tela de ${peers.get(streamerId)?.name || 'alguém'}`, 'leave', 'alert');
+  toast(`Não foi possível conectar à tela de ${peers.get(streamerId)?.name || 'alguém'}. A rede de um de vocês pode bloquear a conexão: tente outro Wi-Fi`, 'leave', 'alert');
 }
 
 // Para de ver uma tela, seja a principal ou outra da grade
@@ -1917,7 +1906,7 @@ function startVoiceWatch(streamerId) {
 // HOST do áudio: eu falo → crio pc por ouvinte e mando offer
 async function offerVoiceTo(watcherId) {
   closeMicSend(watcherId);
-  const pc = new RTCPeerConnection(rtcConfig());
+  const pc = new RTCPeerConnection(RTC_CONFIG);
   pc.cid = uid();
   micSendConns.set(watcherId, pc);
   micStream.getTracks().forEach((t) => pc.addTrack(t, micStream));
@@ -1943,7 +1932,7 @@ const closeMicSend = (id) => {
 async function handleVoiceOffer(msg) {
   if (!inVoice || isQuiet(msg.from)) return; // só ouve quem está na voz
   closeVoiceConn(msg.from);
-  const pc = new RTCPeerConnection(rtcConfig());
+  const pc = new RTCPeerConnection(RTC_CONFIG);
   pc.cid = msg.cid;
   micRecvConns.set(msg.from, pc);
   pc.onicecandidate = (e) =>
@@ -2434,25 +2423,20 @@ document.addEventListener('keydown', (e) => {
   all[(all.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length].focus();
 });
 
-// ===== Opções da sala (host e dono) e privacidade =====
+// ===== Opções da sala (host e dono) =====
 let iAmOwner = false;
 let bans = []; // só o dono recebe: [{ id, name }]
 const roomModal = $('roomModal');
-const NO_TURN = 'Indisponível: o servidor está sem TURN configurado.';
 
 function renderRoomState() {
   $('roomBtn').hidden = !isHost;
   if (!isHost) roomModal.classList.remove('on');
   $('roomFlags').replaceChildren(...[
-    roomState.locked && 'Trancada', roomState.hidden && 'Oculta', roomState.relay && 'Privada',
+    roomState.locked && 'Trancada', roomState.hidden && 'Oculta',
   ].filter(Boolean).map((t) => Object.assign(document.createElement('span'), { className: 'flag', textContent: t })));
 
   $('optLocked').checked = roomState.locked;
   $('optHidden').checked = roomState.hidden;
-  $('optRelay').checked = roomState.relay;
-  $('optRelay').disabled = !canRelay && !roomState.relay;
-  $('optRelayNote').textContent = canRelay
-    ? 'Vídeo e voz passam pelo servidor: ninguém descobre o IP de ninguém. Pode ficar um pouco mais lento.' : NO_TURN;
   $('ownerOpts').hidden = !iAmOwner;
   $('hostOnly').hidden = iAmOwner;
   $('banBox').hidden = !iAmOwner || !bans.length;
@@ -2468,13 +2452,6 @@ function renderRoomState() {
     row.append(n, btn);
     return row;
   }));
-
-  $('setRelay').checked = relayMe;
-  $('setRelay').disabled = !canRelay && !relayMe;
-  $('setRelayNote').textContent = relayMe && !canRelay
-    ? 'Ligado, mas o servidor está sem TURN: vídeo e voz não conectam até você desligar.'
-    : canRelay ? 'Normalmente a conexão é direta e quem está na sala pode descobrir seu IP. Ligado, tudo passa pelo servidor.'
-      : `A conexão é direta: quem está na sala pode descobrir seu IP. ${NO_TURN}`;
 }
 $('roomBtn').onclick = () => { renderRoomState(); roomModal.classList.add('on'); $('roomClose').focus(); };
 $('roomClose').onclick = () => { roomModal.classList.remove('on'); $('roomBtn').focus(); };
@@ -2495,36 +2472,19 @@ addEventListener('keydown', (e) => { // antes dos outros: Esc fecha só a polít
   e.stopImmediatePropagation();
   closePolicy();
 }, true);
-for (const [id, field] of [['optLocked', 'locked'], ['optHidden', 'hidden'], ['optRelay', 'relay']]) {
+for (const [id, field] of [['optLocked', 'locked'], ['optHidden', 'hidden']]) {
   $(id).onchange = (e) => {
     // Quem confirma é o servidor ('room-state'): sem resposta, a chave volta como estava
     if (!wsSend({ type: 'room-set', [field]: e.target.checked })) toast('Sem conexão — nada foi mudado', 'leave', 'alert');
     setTimeout(renderRoomState, 1500);
   };
 }
-$('setRelay').onchange = (e) => {
-  relayMe = e.target.checked;
-  localStorage.setItem('relayMe', relayMe ? '1' : '0');
-  renderRoomState();
-  reconnectMedia(true);
-};
-
-// Refaz vídeo e voz com a configuração nova. mine: também o que eu envio
-function reconnectMedia(mine) {
-  [...views.keys()].forEach(openView);
-  refreshStage();
-  if (inVoice) voicers.forEach((id) => startVoiceWatch(id));
-  if (!mine) return;
-  [...sendConns.keys()].forEach((id) => offerTo(id));
-  if (inVoice && micStream) [...micSendConns.keys()].forEach((id) => offerVoiceTo(id));
-}
 
 // Uma vez por navegador: a conexão direta mostra o IP
 function privacyNotice() {
-  if (relayMe && !canRelay) toast('Modo privado ligado, mas o servidor está sem TURN: nada vai conectar', 'leave', 'alert');
-  if (localStorage.getItem('ipNote') || roomState.relay || relayMe) return;
+  if (localStorage.getItem('ipNote')) return;
   localStorage.setItem('ipNote', '1');
-  addChatSys('Vídeo e voz vão direto entre as pessoas: quem está na sala pode descobrir seu IP. Entre só com quem você confia ou veja "Privacidade" nas configurações.');
+  addChatSys('Vídeo e voz vão direto entre as pessoas: quem está na sala pode descobrir seu IP. Entre só com quem você confia.');
 }
 
 function updateWatching() {

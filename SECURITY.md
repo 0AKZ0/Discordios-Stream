@@ -27,6 +27,4 @@ Do not paste secrets into issues, pull requests, screenshots, logs, or support m
 
 ## User privacy
 
-WebRTC may establish direct peer-to-peer connections. In that mode, participants may be able to discover network addresses, including IP addresses, of other peers.
-
-A TURN server does not automatically guarantee privacy: relay mode must be configured and verified. Do not describe a connection as IP-private unless the application is confirmed to be using TURN relay as intended.
+Video and audio use direct WebRTC peer-to-peer connections. Participants in a room may be able to discover network addresses, including IP addresses, of other peers. The application has no relay mode, so do not describe a connection as IP-private.

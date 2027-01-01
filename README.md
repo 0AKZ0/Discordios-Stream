@@ -44,7 +44,6 @@ As configurações são opcionais e usam variáveis de ambiente. Para começar, 
 
 | Variável | Finalidade |
 |---|---|
-| `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL` | Conectividade WebRTC em redes restritas e modo de privacidade |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Login com Discord |
 | `PUBLIC_URL` | URL pública da aplicação |
 | `GIPHY_API_KEY` | Pesquisa de GIFs e figurinhas pelo servidor |
@@ -57,7 +56,7 @@ Para publicar ou atualizar na Discloud, consulte [PUBLICAR.md](PUBLICAR.md).
 
 Consulte [SECURITY.md](SECURITY.md) para orientações de segurança e reporte de vulnerabilidades.
 
-O vídeo e o áudio usam WebRTC e podem trafegar diretamente entre os navegadores. No modo P2P, outros participantes podem descobrir o endereço IP da conexão. O uso de TURN em modo relay é necessário para ocultar o IP dos pares; configure e teste o serviço antes de afirmar que a conexão é privada.
+O vídeo e o áudio usam WebRTC e vão diretamente de um navegador para o outro. Por isso, quem está na sala pode descobrir o endereço IP dos outros, e algumas redes, como 4G e redes de empresas, podem impedir a conexão.
 
 ## Créditos
 

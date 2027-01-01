@@ -18,7 +18,7 @@ async function subir(env = {}, dados) {
   const data = process.env.SERVER_DIR ? DIR : dados || fs.mkdtempSync(path.join(os.tmpdir(), 'discordios-'));
   const proc = spawn(process.execPath, ['--require', path.join(__dirname, 'medir.js'), 'server.js'], {
     cwd: DIR,
-    env: { ...process.env, PORT: port, DATA_DIR: data, TRUST_PROXY: '0', DISCORD_CLIENT_ID: '', DISCORD_CLIENT_SECRET: '', TURN_URLS: '', ICE_SERVERS: '', PUBLIC_URL: '', ...env },
+    env: { ...process.env, PORT: port, DATA_DIR: data, TRUST_PROXY: '0', DISCORD_CLIENT_ID: '', DISCORD_CLIENT_SECRET: '', PUBLIC_URL: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   const s = { port, data, proc, log: '', url: `http://localhost:${port}`, abertas: [] };
