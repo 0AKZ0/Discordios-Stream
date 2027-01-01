@@ -1970,6 +1970,13 @@ margin-bottom: 6px;
     .peer-menu .danger b { color: color-mix(in srgb, var(--red) 78%, var(--ice)); }
     .room-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
     .room-top .cap-title { margin: 0; }
+    .cap-note .link-btn { font-size: inherit; padding: 0; }
+    .policy { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; }
+    .policy-text { overflow-y: auto; margin: 14px 0 18px; padding-right: 8px; font-size: 14px; line-height: 1.55; color: var(--text-muted); }
+    .policy-text h3 { font-size: 14px; font-weight: 600; color: var(--ice); margin: 16px 0 6px; }
+    .policy-text h3:first-child { margin-top: 0; }
+    .policy-text ul { padding-left: 18px; }
+    .policy-text li, .policy-text p { margin-bottom: 6px; }
     .opt-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); cursor: pointer; }
     .opt-row b { display: block; font-size: 14px; font-weight: 600; color: var(--text); }
     .opt-row small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
@@ -2180,6 +2187,7 @@ margin-bottom: 6px;
 
       <footer class="lobby-bottom anim" style="--d:6">
         <span>Feito por <a class="credit" href="https://discord.com/users/459098722526167040" target="_blank" rel="noopener">Necrom</a></span>
+        <span><button type="button" class="link-btn policy-open">Política de conteúdo</button></span>
         <span>Discordios Stream © 2026</span>
       </footer>
 
@@ -2310,7 +2318,37 @@ margin-bottom: 6px;
         <button class="cap-cancel" id="capCancel">Cancelar</button>
         <button class="btn btn-share" id="capContinue"><span>Continuar</span><svg class="ic sm"><use href="#i-arrow"/></svg></button>
       </div>
-      <div class="cap-note">O navegador pede uma confirmação em seguida.</div>
+      <div class="cap-note">O navegador pede uma confirmação em seguida. Filmes e séries de serviços como Disney+ e Netflix são protegidos e aparecem pretos. Ao continuar, você concorda com a <button type="button" class="link-btn policy-open">Política de conteúdo</button></div>
+    </div>
+  </div>
+
+  <!-- Política de conteúdo -->
+  <div class="cap-modal" id="policyModal" role="dialog" aria-modal="true" aria-labelledby="policyTitle">
+    <div class="cap-panel policy">
+      <div class="room-top">
+        <div class="cap-title" id="policyTitle">Política de conteúdo</div>
+        <button class="prof-close" id="policyClose" title="Fechar" aria-label="Fechar"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="policy-text" tabindex="0" role="region" aria-labelledby="policyTitle">
+        <h3>Pode transmitir</h3>
+        <ul>
+          <li>Seus jogos, programas, trabalhos e estudos.</li>
+          <li>Vídeos e músicas seus, ou que você tem autorização para mostrar.</li>
+        </ul>
+        <h3>Não pode transmitir</h3>
+        <ul>
+          <li>Filmes, séries, canais, esportes e shows sem autorização de quem tem os direitos. Ter uma assinatura não dá esse direito.</li>
+          <li>Conteúdo protegido por DRM, a trava contra cópia e captura, como o de Disney+, Netflix, Prime Video e Max.</li>
+          <li>Conteúdo obtido com programas ou ajustes feitos para burlar essa proteção.</li>
+          <li>Conteúdo ilegal, ou imagens de outras pessoas sem permissão.</li>
+        </ul>
+        <h3>Por que a tela fica preta</h3>
+        <p>O próprio serviço bloqueia a captura. Não é defeito do Discordios, e o site não contorna essa proteção. Para ver um filme com os amigos, cada um abre na própria conta e vocês conversam pela voz da sala.</p>
+        <h3>Quem responde</h3>
+        <p>Quem transmite é responsável pelo que mostra. O vídeo vai de uma pessoa para a outra, e o site não grava nem analisa o que é transmitido. O aviso de tela preta é feito no seu navegador e só você vê.</p>
+        <p>O dono da sala pode expulsar e bloquear quem não seguir estas regras.</p>
+      </div>
+      <div class="cap-actions"><button class="btn btn-share" id="policyOk">Entendi</button></div>
     </div>
   </div>
 

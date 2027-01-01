@@ -126,6 +126,7 @@ para não perder as salas novas. Emergência? Pare a aplicação no painel e o s
 
 | O que aparece | O que fazer |
 |---|---|
+| Página branca "Site em manutenção" | É da Discloud, não do Discordios: a aplicação está parada ou reiniciando. No painel, veja **Atividade** e **Logs** na hora (os logs antigos somem ao religar) e clique em **Iniciar** |
 | O site não abre | Confira o plano, se `ID` é igual ao subdomínio e se a aplicação está ligada |
 | Abre, mas não conecta; log `origem ... é diferente do site` | `PUBLIC_URL` está errado. Copie o endereço exato, salve e faça Rebuild |
 | Log `Sem servidor TURN` | Normal sem o passo 4. Se já fez, faltou salvar ou dar Rebuild |

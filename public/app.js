@@ -248,8 +248,11 @@ lobbyTimer = setInterval(loadRooms, 5000);
 refreshRooms.onclick = loadRooms;
 
 // ===== Nota de atualização — 1x por versão, por usuário =====
-const APP_VERSION = '3.7';
+const APP_VERSION = '3.8';
 const UPD_NOTES = [
+  { icon: 'signal', t: 'Se o site cair ou a internet oscilar, as telas abertas continuam enquanto ele reconecta' },
+  { icon: 'alert', t: 'Aviso pra quem transmite quando a imagem está toda preta ou o computador não está dando conta' },
+  { icon: 'lock', t: 'Política de conteúdo: o que pode e o que não pode ser transmitido' },
   { icon: 'grid', t: 'Grade: veja até 4 telas ao mesmo tempo. Troque entre Foco e Grade no topo ou com a tecla G' },
   { icon: 'theater', t: '50 temas com fotos reais, além dos desenhados: são mais de 600, todos animados. A animação pausa sozinha com uma tela aberta e dá pra desligar' },
   { icon: 'users', t: 'Quem está na sala aparece em cartões quando ninguém compartilha, e dá pra recolher a lateral' },
@@ -446,8 +449,10 @@ function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const sock = new WebSocket(`${proto}://${location.host}`);
   ws = sock;
+  lastSeen = Date.now();
 
   ws.onopen = async () => {
+    lastSeen = Date.now();
     await freshTicket();
     if (sock !== ws || sock.readyState !== WebSocket.OPEN) return;
     sock.send(JSON.stringify({
@@ -459,11 +464,14 @@ function connect() {
 
   ws.onmessage = async (e) => {
     if (sock !== ws) return; // sobra de uma conexão antiga
+    lastSeen = Date.now();
     const msg = JSON.parse(e.data);
+    if (msg.type === 'hb') { hasBeat = true; return; }
     if (['chat', 'typing', 'react'].includes(msg.type) && isIgnored(msg.from)) return;
 
     switch (msg.type) {
       case 'joined':
+        if (joined) setAsideMedia(); // voltei de uma queda
         myId = msg.peerId;
         isHost = msg.isHost;
         if (msg.iceServers?.length) RTC_CONFIG = { iceServers: msg.iceServers };
@@ -779,23 +787,102 @@ setInterval(() => { if (joined) wsSend({ type: 'ice-servers' }); }, 6 * 60 * 60 
 // Reconecta com backoff exponencial (1s, 2s, 4s… até 15s)
 function scheduleReconnect() {
   clearTimeout(reconnectTimer);
-  const delay = Math.min(1000 * 2 ** reconnectTries++, 15000);
-  toast(`Conexão perdida — reconectando em ${delay / 1000}s…`, 'leave', 'signal');
-  reconnectTimer = setTimeout(() => {
-    sendConns.forEach((pc) => pc.close());
-    sendConns.clear();
-    resumeWatch = resumeFor(peers.get(watchingId)?.uid) || resumeWatch;
-    [...views.keys()].forEach(closeView);
-    skipView.clear();
-    streamers.clear(); // a sala manda a lista de novo ao voltar
-    stopWatching();
-    // Voz: os ids mudam ao reconectar — zera e renegocia no 'joined'
-    [...micSendConns.keys()].forEach(closeMicSend);
-    [...micRecvConns.keys()].forEach(closeVoiceConn);
-    speakingIds.clear();
-    connect();
-  }, delay);
+  if (!reconnectTries) {
+    const media = views.size || sendConns.size || micRecvConns.size;
+    toast(media ? 'Conexão com o site perdida. O que está aberto continua enquanto reconecto' : 'Conexão perdida. Reconectando…', 'leave', 'signal');
+  }
+  // Um pouco de acaso pra sala inteira não bater no servidor no mesmo instante
+  const delay = Math.min(500 * 2 ** reconnectTries++, 5000) * (0.8 + Math.random() * 0.4);
+  reconnectTimer = setTimeout(connect, delay);
 }
+
+// Vídeo e voz vão direto entre as pessoas: seguem vivos mesmo com o site fora do ar.
+// Só quando volto pra sala (os ids mudam) troco as conexões antigas por novas — e a
+// imagem antiga fica na tela até a nova chegar
+const KEEP_MS = 20000;
+let ghost = null; // { stream, pc, timer }: a tela que eu via antes da queda
+const oldSends = new Set(); // envios antigos, até quem assiste trocar pelo novo
+
+function dropGhost() {
+  if (!ghost) return;
+  clearTimeout(ghost.timer);
+  ghost.pc?.close();
+  ghost = null;
+}
+
+function closeOldSends() {
+  oldSends.forEach((pc) => pc.close());
+  oldSends.clear();
+}
+
+function setAsideMedia() {
+  dropGhost();
+  closeOldSends();
+  resumeWatch = resumeFor(peers.get(watchingId)?.uid) || resumeWatch;
+  const v = views.get(watchingId);
+  if (v?.stream && v.pc) {
+    ghost = { stream: v.stream, pc: v.pc, timer: setTimeout(() => { dropGhost(); refreshStage(); }, KEEP_MS) };
+    v.pc = null; // closeView não pode fechar
+  }
+  [...views.keys()].forEach(closeView);
+  watchingId = null;
+  skipView.clear();
+
+  sendConns.forEach((pc) => {
+    oldSends.add(pc);
+    iceQueue.delete(pc);
+    pc.onicecandidate = null;
+    pc.onconnectionstatechange = () => {
+      if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) { pc.close(); oldSends.delete(pc); }
+    };
+  });
+  sendConns.clear();
+  setTimeout(closeOldSends, KEEP_MS);
+
+  [...micSendConns.keys()].forEach(closeMicSend);
+  [...micRecvConns.keys()].forEach(closeVoiceConn);
+  speakingIds.clear();
+}
+
+// Conexão que morreu sem avisar (troca de rede, notebook que dormiu): o navegador pode
+// levar minutos pra perceber. O servidor dá sinal a cada 30s
+let lastSeen = 0, hasBeat = false;
+const online = () => ws?.readyState === WebSocket.OPEN;
+function checkSocket() {
+  if (!joined || !ws || ws.readyState > WebSocket.OPEN) return;
+  const limit = online() ? (hasBeat ? 75000 : Infinity) : 15000;
+  if (Date.now() - lastSeen < limit) return;
+  ws.onclose = null;
+  ws.close();
+  ws = null;
+  $('myStatus').textContent = 'reconectando…';
+  $('myStatus').style.color = 'var(--text-muted)';
+  scheduleReconnect();
+}
+addEventListener('online', () => {
+  if (!joined || (ws && ws.readyState <= WebSocket.OPEN)) return;
+  reconnectTries = 1;
+  scheduleReconnect();
+});
+
+// Pedido perdido ou conexão parada: sem isto ficava em "Conectando" pra sempre
+const askedVoice = new Map(); // id -> desde quando falta a voz dessa pessoa
+function checkMedia() {
+  if (!joined || !online()) return;
+  const now = Date.now();
+  for (const [id, v] of [...views]) {
+    const state = v.pc?.connectionState;
+    if (state !== 'connected' && now - v.since > (state === 'disconnected' ? 6000 : 15000)) retryWatch(id);
+  }
+  for (const id of [...askedVoice.keys()]) if (!inVoice || !voicers.has(id) || micRecvConns.has(id)) askedVoice.delete(id);
+  if (!inVoice) return;
+  for (const id of voicers) {
+    if (id === myId || isQuiet(id) || micRecvConns.has(id)) continue;
+    if (!askedVoice.has(id)) askedVoice.set(id, now);
+    else if (now - askedVoice.get(id) > 15000) { askedVoice.set(id, now); startVoiceWatch(id); }
+  }
+}
+setInterval(() => { checkSocket(); checkMedia(); }, 3000);
 
 // ===== Telas que eu recebo =====
 // Foco: uma tela grande. Grade: todas as que estão ao vivo, até MAX_VIEWS.
@@ -811,7 +898,7 @@ function openView(id) {
   const old = views.get(id);
   if (old?.pc) { iceQueue.delete(old.pc); old.pc.close(); }
   const low = isGrid();
-  views.set(id, { pc: null, stream: null, retries: old?.retries || 0, low });
+  views.set(id, { pc: null, stream: null, retries: old?.retries || 0, low, since: Date.now() });
   wsSend({ type: 'watch', to: id, low });
 }
 
@@ -1091,9 +1178,72 @@ async function startCapture(surface) {
   addChatSys('Você começou a transmitir');
   saveSession({ wasSharing: true });
   startAudioMeter(); // VU meter — confirma visualmente que o áudio tá saindo
+  startShareChecks();
   syncMBar?.();
   // Viewers pedem o stream via 'watch' — quem não tá vendo nada conecta automático
 };
+
+// ===== Avisos pra quem transmite =====
+// Imagem toda preta: costuma ser conteúdo protegido (DRM) ou tela bloqueada. O site só
+// avisa: não identifica o programa, não guarda a imagem e não contorna a proteção
+const isBlack = (px) => {
+  let dark = 0;
+  for (let i = 0; i < px.length; i += 4) if (Math.max(px[i], px[i + 1], px[i + 2]) < 12) dark++;
+  return dark / (px.length / 4) > 0.985;
+};
+let blackTimer, loadTimer;
+function startShareChecks() {
+  stopShareChecks();
+  const track = localStream.getVideoTracks()[0];
+  const c = document.createElement('canvas');
+  c.width = 48; c.height = 27;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  let black = 0, busy = false, warned = false;
+  const grab = window.ImageCapture ? new ImageCapture(track) : null;
+  blackTimer = setInterval(async () => {
+    if (busy || !grab || track.readyState !== 'live' || track.muted) return;
+    busy = true; // tela parada pode demorar a entregar um quadro
+    try {
+      const bmp = await grab.grabFrame();
+      g.drawImage(bmp, 0, 0, c.width, c.height);
+      bmp.close();
+      black = isBlack(g.getImageData(0, 0, c.width, c.height).data) ? black + 1 : 0;
+      if (!black) warned = false;
+      if (black >= 3 && !warned && sharing) {
+        warned = true;
+        toast('Sua transmissão está toda preta. Alguns serviços bloqueiam a captura', 'leave', 'alert');
+        addChatSys('Só você vê este aviso: sua transmissão está toda preta. Serviços como Disney+ e Netflix protegem os filmes contra captura, e o site não contorna isso. Veja a Política de conteúdo em "Compartilhar tela".');
+      }
+    } catch {} finally { busy = false; }
+  }, 3000);
+
+  // O navegador diz quando encolhe a imagem por falta de processador ou de internet
+  const streak = {}, told = new Set();
+  loadTimer = setInterval(async () => {
+    const seen = new Set();
+    for (const [id, pc] of [...sendConns]) {
+      if (lowViewers.has(id)) continue;
+      const stats = await pc.getStats().catch(() => null);
+      const full = track.getSettings().height || 0;
+      const want = Math.min(full, RES[streamCfg.res][1]);
+      stats?.forEach((r) => {
+        if (r.type === 'outbound-rtp' && r.kind === 'video' && r.frameHeight && r.frameHeight < want * 0.7) seen.add(r.qualityLimitationReason);
+      });
+    }
+    for (const why of ['cpu', 'bandwidth']) {
+      streak[why] = seen.has(why) ? (streak[why] || 0) + 1 : 0;
+      if (streak[why] < 4 || told.has(why) || !sharing) continue;
+      told.add(why);
+      addChatSys(why === 'cpu'
+        ? 'Só você vê este aviso: seu computador não está dando conta da transmissão. Nas configurações, tente "Jogos (H264)" ou uma resolução menor.'
+        : 'Só você vê este aviso: sua internet não está dando conta de enviar nessa qualidade. Nas configurações, diminua a resolução ou a taxa de bits.');
+    }
+  }, 5000);
+}
+function stopShareChecks() {
+  clearInterval(blackTimer);
+  clearInterval(loadTimer);
+}
 
 // VU meter discreto pro streamer — analyser no audio track da captura
 let meterSrc, meterAnalyser, meterRaf, meterData;
@@ -1144,6 +1294,8 @@ function stopSharing() {
   audioProc = null;
   localStream = null;
   [...sendConns.keys()].forEach(closeSendConn);
+  closeOldSends();
+  stopShareChecks();
   shareBtn.classList.remove('hidden');
   stopBtn.classList.remove('on');
   stopAudioMeter();
@@ -1261,6 +1413,7 @@ async function handleOffer(msg) {
   pc.cid = msg.cid;
   v.pc = pc;
   v.stream = null;
+  v.since = Date.now();
   const current = () => views.get(msg.from)?.pc === pc;
 
   pc.onicecandidate = (e) => {
@@ -1276,6 +1429,7 @@ async function handleOffer(msg) {
 
   pc.onconnectionstatechange = () => {
     if (!current()) return;
+    v.since = Date.now();
     if (pc.connectionState === 'connected') v.retries = 0;
     if (pc.connectionState === 'failed') retryWatch(msg.from);
   };
@@ -1293,6 +1447,7 @@ async function handleOffer(msg) {
 
 // Conexão P2P falhou: tenta de novo algumas vezes antes de desistir
 function retryWatch(streamerId) {
+  if (!online()) return; // sem o site não dá pra pedir de novo; ao voltar, tudo é refeito
   const v = views.get(streamerId);
   if (v && streamers.has(streamerId) && v.retries < 3) {
     v.retries++;
@@ -1308,6 +1463,7 @@ function retryWatch(streamerId) {
 // Para de ver uma tela, seja a principal ou outra da grade
 function dropView(id) {
   closeView(id);
+  dropGhost();
   if (watchingId === id) watchingId = null;
   syncViews();
 }
@@ -1318,7 +1474,8 @@ const stopWatching = () => dropView(watchingId);
 let stageStream = null;
 function refreshStage() {
   recvConn = views.get(watchingId)?.pc || null;
-  remoteStream = views.get(watchingId)?.stream || null;
+  if (views.get(watchingId)?.stream) dropGhost();
+  remoteStream = views.get(watchingId)?.stream || ghost?.stream || null;
   // Na grade minha tela tem o próprio quadro; não ocupa o de quem está conectando
   const stream = remoteStream || (sharing && !(isGrid() && watchingId) ? localStream : null);
   const on = !!stream;
@@ -2316,6 +2473,21 @@ $('roomBtn').onclick = () => { renderRoomState(); roomModal.classList.add('on');
 $('roomClose').onclick = () => { roomModal.classList.remove('on'); $('roomBtn').focus(); };
 roomModal.onclick = (e) => { if (e.target === roomModal) $('roomClose').click(); };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && roomModal.classList.contains('on')) $('roomClose').click(); });
+
+// Política de conteúdo: abre na entrada e na janela de compartilhar
+const policyModal = $('policyModal');
+let policyFrom = null;
+document.querySelectorAll('.policy-open').forEach((b) => {
+  b.onclick = () => { policyFrom = b; policyModal.classList.add('on'); $('policyClose').focus(); };
+});
+const closePolicy = () => { policyModal.classList.remove('on'); policyFrom?.focus(); };
+$('policyClose').onclick = $('policyOk').onclick = closePolicy;
+policyModal.onclick = (e) => { if (e.target === policyModal) closePolicy(); };
+addEventListener('keydown', (e) => { // antes dos outros: Esc fecha só a política
+  if (e.key !== 'Escape' || !policyModal.classList.contains('on')) return;
+  e.stopImmediatePropagation();
+  closePolicy();
+}, true);
 for (const [id, field] of [['optLocked', 'locked'], ['optHidden', 'hidden'], ['optRelay', 'relay']]) {
   $(id).onchange = (e) => {
     // Quem confirma é o servidor ('room-state'): sem resposta, a chave volta como estava

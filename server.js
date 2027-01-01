@@ -542,6 +542,7 @@ const heartbeat = setInterval(() => {
     if (!ws.isAlive) return ws.terminate();
     ws.isAlive = false;
     ws.ping();
+    ws.send('{"type":"hb"}'); // o navegador não mostra o ping ao site: este aviso mostra que a conexão vive
   });
 }, 30_000);
 wss.on('close', () => clearInterval(heartbeat));
